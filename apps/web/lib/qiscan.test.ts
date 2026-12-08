@@ -45,6 +45,8 @@ describe('QiScan 实测资料', () => {
     expect(t[0]!.hourStar).toBeGreaterThanOrEqual(1);
     expect(t[0]!.hourStar).toBeLessThanOrEqual(9);
     expect(t[1]!.hourStar).toBeNull();
+    expect(t[0]!.yearStar).toBeGreaterThanOrEqual(1);
+    expect(t[1]!.yearStar).toBeNull();
   });
 
   it('中位数', () => {

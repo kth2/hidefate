@@ -106,8 +106,10 @@ export function formatValue(m: QiScanMetric, v: number): string {
   return m.unit === 'µT' ? `${v.toFixed(1)} ${m.unit}` : `${Math.round(v)} ${m.unit}`;
 }
 
-/** 一次读数当时落在其宫位的时星、日星（依 QiScan 送来的时辰依据与经度）。 */
+/** 一次读数当时落在其宫位的年、月、日、时紫白星（依 QiScan 送来的时辰依据与经度）。 */
 export interface TimedReading extends QiScanReading {
+  yearStar: PalaceIndex | null;
+  monthStar: PalaceIndex | null;
   hourStar: PalaceIndex | null;
   dayStar: PalaceIndex | null;
   /** 本站按同一依据算出的时辰序号。 */
@@ -117,6 +119,8 @@ export interface TimedReading extends QiScanReading {
 export function withTimeStars(p: QiScanPayload): TimedReading[] {
   const hourBasis: HourBasis = p.time.trueSolar ? '真太阳时' : '钟表时间';
   return p.readings.map((r) => {
+    let yearStar: PalaceIndex | null = null;
+    let monthStar: PalaceIndex | null = null;
     let hourStar: PalaceIndex | null = null;
     let dayStar: PalaceIndex | null = null;
     let shichenHere = r.shichen;
@@ -128,12 +132,14 @@ export function withTimeStars(p: QiScanPayload): TimedReading[] {
       });
       shichenHere = c.shiChen.index;
       if (r.palace >= 1 && r.palace <= 9) {
+        yearStar = c.year.plate[r.palace as PalaceIndex];
+        monthStar = c.month.plate[r.palace as PalaceIndex];
         hourStar = c.hour.plate[r.palace as PalaceIndex];
         dayStar = c.day.plate[r.palace as PalaceIndex];
       }
     } catch {
       // 时盘算不出时只缺星，读数照列
     }
-    return { ...r, hourStar, dayStar, shichenHere };
+    return { ...r, yearStar, monthStar, hourStar, dayStar, shichenHere };
   });
 }
