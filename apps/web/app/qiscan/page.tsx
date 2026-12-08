@@ -5,12 +5,23 @@
  * 资料只在本机浏览器里解开与保存，不经任何服务器。
  */
 
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
-import { db, type StoredProperty } from '../../lib/db';
+import {
+  COMMERCIAL_TYPES,
+  RESIDENTIAL_TYPES,
+  degreeToMountain,
+  requiresFloor,
+  type BuildingType,
+} from '@hidefate/core-fengshui';
+import { db, newId, type StoredProperty } from '../../lib/db';
 import { OPEN_TAB_KEY, decodeQiScan, type QiScanPayload } from '../../lib/qiscan';
+import { buildingTypeOf, facingOf, propertyFromQiScan, roomsFromQiScan } from '../../lib/qiscanHouse';
+import { useProperty } from '../../lib/PropertyContext';
 import { AppBar } from '../../components/mobile/ui';
+
+/** 「存到哪一处」里代表「新建一处」的值。 */
+const NEW = '__new';
 
 const ACTIVE_KEY = 'hidefate.activeProperty';
 
@@ -28,6 +39,27 @@ export default function QiScanImportPage() {
   const [properties, setProperties] = useState<StoredProperty[] | null>(null);
   const [target, setTarget] = useState<string>('');
   const [busy, setBusy] = useState(false);
+  const { reload, setActive } = useProperty();
+  // 新建房屋的几项（由 QiScan 预填）
+  const [hName, setHName] = useState('');
+  const [hType, setHType] = useState<BuildingType>('半独立式');
+  const [hFacing, setHFacing] = useState<string>('');
+  const [hYear, setHYear] = useState<number>(new Date().getFullYear());
+  const [hFloor, setHFloor] = useState<string>('');
+
+  useEffect(() => {
+    if (!payload) return;
+    setHName(payload.layout.name);
+    setHType(buildingTypeOf(payload) ?? '其他');
+    const f = facingOf(payload);
+    setHFacing(f == null ? '' : String(Math.round(f * 10) / 10));
+    if (payload.layout.unitFloor != null) setHFloor(String(payload.layout.unitFloor));
+  }, [payload]);
+
+  const previewRooms = useMemo(() => (payload ? roomsFromQiScan(payload, (x) => x) : []), [payload]);
+  const facingNum = hFacing.trim() === '' ? NaN : Number(hFacing);
+  const facingOk = Number.isFinite(facingNum) && facingNum >= 0 && facingNum < 360;
+  const newOk = hName.trim() !== '' && facingOk && hYear >= 1864 && hYear <= 2200 && (!requiresFloor(hType) || hFloor.trim() !== '');
 
   useEffect(() => {
     void db()
@@ -45,7 +77,11 @@ export default function QiScanImportPage() {
 
   // 默认选：同名房屋 > 上次打开的房屋 > 第一处
   useEffect(() => {
-    if (!payload || !properties?.length || target) return;
+    if (!payload || !properties || target) return;
+    if (properties.length === 0) {
+      setTarget(NEW);
+      return;
+    }
     const active = localStorage.getItem(ACTIVE_KEY);
     const pick =
       properties.find((p) => p.name.trim() === payload.layout.name.trim())?.id ??
@@ -70,16 +106,30 @@ export default function QiScanImportPage() {
 
   async function save() {
     if (!payload || !target) return;
+    if (target === NEW && !newOk) return;
     setBusy(true);
     try {
+      let propertyId = target;
+      if (target === NEW) {
+        const now = new Date().toISOString();
+        const prop = propertyFromQiScan(
+          payload,
+          { name: hName, buildingType: hType, facingDeg: facingNum, moveInYear: hYear, floor: hFloor.trim() === '' ? undefined : Number(hFloor) },
+          newId,
+        );
+        await db().properties.put({ ...prop, createdAt: now, updatedAt: now });
+        propertyId = prop.id;
+        setActive(prop.id);
+        reload();
+      }
       await db().qiscans.put({
-        id: `${target}:${payload.layout.id}`,
-        propertyId: target,
+        id: `${propertyId}:${payload.layout.id}`,
+        propertyId,
         layoutId: payload.layout.id,
         importedAt: new Date().toISOString(),
         payload,
       });
-      localStorage.setItem(ACTIVE_KEY, target);
+      localStorage.setItem(ACTIVE_KEY, propertyId);
       sessionStorage.setItem(OPEN_TAB_KEY, '实测');
       // 资料已存，清掉网址里的一长串，免得重整页面时又问一次
       history.replaceState(null, '', window.location.pathname);
@@ -150,13 +200,7 @@ export default function QiScanImportPage() {
               )}
             </div>
 
-            {properties && properties.length === 0 && (
-              <div className="card text-[0.875rem]">
-                本站还没有房屋。先 <Link href="/new" className="underline">建立房屋</Link>（坐向、入住年），再回 QiScan 送一次。
-              </div>
-            )}
-
-            {properties && properties.length > 0 && (
+            {properties && (
               <div className="card space-y-2">
                 <p className="text-[0.875rem] font-semibold">存到哪一处房屋？</p>
                 {properties.map((p) => (
@@ -166,14 +210,79 @@ export default function QiScanImportPage() {
                     <span className="text-[0.75rem] text-ink-mute">{p.buildingType}</span>
                   </label>
                 ))}
+                <label className="flex items-center gap-2 py-1 text-[0.9375rem]">
+                  <input type="radio" name="target" checked={target === NEW} onChange={() => setTarget(NEW)} />
+                  <span>新建一处房屋（按这份户型）</span>
+                </label>
                 {target_ && payload.layout.buildingType && target_.buildingType !== payload.layout.buildingType && (
                   <p className="text-[0.8125rem] text-ink-mute">
                     注意：QiScan 标为「{payload.layout.buildingType}」，这处房屋是「{target_.buildingType}」。
                   </p>
                 )}
+
+                {target === NEW && (
+                  <div className="space-y-3 rounded-xl border border-rice-line p-3">
+                    <label className="block text-[0.8125rem]">
+                      名称
+                      <input className="field mt-1" value={hName} onChange={(e) => setHName(e.target.value)} />
+                    </label>
+                    <label className="block text-[0.8125rem]">
+                      建筑类别
+                      <select className="field mt-1" value={hType} onChange={(e) => setHType(e.target.value as BuildingType)}>
+                        {[...RESIDENTIAL_TYPES, ...COMMERCIAL_TYPES].map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {requiresFloor(hType) && (
+                      <label className="block text-[0.8125rem]">
+                        所在楼层
+                        <input className="field mt-1" inputMode="numeric" value={hFloor} onChange={(e) => setHFloor(e.target.value)} />
+                      </label>
+                    )}
+                    <label className="block text-[0.8125rem]">
+                      向首（度）
+                      <input className="field mt-1" inputMode="decimal" value={hFacing} onChange={(e) => setHFacing(e.target.value)} placeholder="例：180" />
+                      <span className="mt-1 block text-[0.75rem] text-ink-mute">
+                        {facingOk
+                          ? `${degreeToMountain(facingNum).name}向，坐${degreeToMountain(facingNum + 180).name}。`
+                          : '请填 0–359 的度数。'}
+                        {facingOf(payload) != null
+                          ? ' 预填的是 QiScan 估的大门那一面朝外的方向，只准到大约；排盘前宜在门口用罗盘量一次再改。'
+                          : ' QiScan 还没定大门或北方，请自己填。'}
+                      </span>
+                    </label>
+                    <label className="block text-[0.8125rem]">
+                      入住年（立春年）
+                      <input className="field mt-1" inputMode="numeric" value={hYear} onChange={(e) => setHYear(Number(e.target.value))} />
+                    </label>
+                    <div className="text-[0.8125rem]">
+                      <p>带过来的房间（{previewRooms.length}）：</p>
+                      <p className="mt-1 leading-relaxed text-ink-soft">
+                        {previewRooms.length === 0
+                          ? 'QiScan 户型里还没有分区。'
+                          : previewRooms
+                              .map(
+                                (r) =>
+                                  `${r.label && r.label !== r.kind ? `${r.label}→${r.kind}` : r.kind}（${r.palaces.join('、')}宫${payload.floors.length > 1 && r.floorLevel != null ? `·${r.floorLevel}楼` : ''}）`,
+                              )
+                              .join('；')}
+                      </p>
+                      <p className="mt-1 text-[0.75rem] text-ink-mute">建好后可在房屋页「布局」改房间、补缺角与峦头。</p>
+                    </div>
+                  </div>
+                )}
+
                 <p className="text-[0.75rem] text-ink-mute">同一份 QiScan 户型再送来时，会整份替换上次的读数。</p>
-                <button type="button" className="btn btn-primary btn-block" disabled={!target || busy} onClick={() => void save()}>
-                  存入并查看
+                <button
+                  type="button"
+                  className="btn btn-primary btn-block"
+                  disabled={!target || busy || (target === NEW && !newOk)}
+                  onClick={() => void save()}
+                >
+                  {target === NEW ? '建立房屋并存入' : '存入并查看'}
                 </button>
               </div>
             )}

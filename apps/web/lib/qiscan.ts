@@ -47,6 +47,8 @@ export interface QiScanPayload {
     unitFloor?: number;
     upBearingDeg?: number;
     doorBearingDeg?: number;
+    /** QiScan 估的向：大门所在那一面朝外的方向（度）。较新的 QiScan 才有。 */
+    facingDeg?: number;
   };
   time: { trueSolar: boolean; longitude: number; tzOffsetMin: number };
   metrics: QiScanMetric[];
