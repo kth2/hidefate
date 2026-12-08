@@ -12,6 +12,7 @@ import { GRID_LAYOUT, PALACE_DIRECTION, STAR_NAME, type PalaceIndex } from '@hid
 import type { SynthesisResult } from '@hidefate/core-synthesis';
 import { db, type StoredQiScan } from '../lib/db';
 import { SHICHEN, formatValue, median, withTimeStars, type TimedReading } from '../lib/qiscan';
+import { STAR_QUESTIONS, formatP, testStars, verdict, type GroupTest, type StatMode, type StatRow } from '../lib/qiscanStats';
 import { Expandable, SegRow } from './mobile/ui';
 
 const SHORT: Record<string, string> = {
@@ -48,6 +49,16 @@ function starOf(r: TimedReading, layer: Layer, result: SynthesisResult): PalaceI
   }
 }
 
+function signed(m: { unit: string }, v: number): string {
+  const s = v > 0 ? '+' : v < 0 ? '−' : '±';
+  const a = Math.abs(v);
+  return `${s}${m.unit === 'µT' ? a.toFixed(1) : a < 10 ? a.toFixed(1) : Math.round(a)} ${m.unit}`;
+}
+
+function basis(t: GroupTest): string {
+  return t.mode === '测点之间' ? `${t.nIn} 对 ${t.nOut} 个测点` : `${t.spots} 个测点 · ${t.nIn} 对 ${t.nOut} 次`;
+}
+
 function fmtTime(ms: number): string {
   const d = new Date(ms);
   const p = (n: number) => String(n).padStart(2, '0');
@@ -62,6 +73,7 @@ export function QiScanPanel({ propertyId, result }: { propertyId: string; result
   const [floor, setFloor] = useState<number>(0);
   const [layer, setLayer] = useState<Layer>('时');
   const [token, setToken] = useState(0);
+  const [question, setQuestion] = useState<string>(STAR_QUESTIONS[0]!.key);
 
   useEffect(() => {
     let alive = true;
@@ -129,6 +141,30 @@ export function QiScanPanel({ propertyId, result }: { propertyId: string; result
     return out;
   }, [shown, layer, result]);
   const layerLabel = LAYERS.find((x) => x.value === layer)!.label;
+
+  /** 对照检验：所选时间、楼层之内，按所选星层分组。 */
+  const statMode: StatMode = layer === '日' || layer === '时' ? '同点异时' : '测点之间';
+  const q = STAR_QUESTIONS.find((x) => x.key === question) ?? STAR_QUESTIONS[0]!;
+  const corr = useMemo(() => {
+    if (!rec) return null;
+    const inScope = timed.filter(
+      (r) =>
+        r.palace >= 1 &&
+        r.palace <= 9 &&
+        (floor === 0 || r.floor === floor) &&
+        (time === 'all' || (time.startsWith('sc') && r.shichenHere === Number(time.slice(2)))),
+    );
+    const rowsFor = (key: string): StatRow[] =>
+      inScope
+        .filter((r) => r.values[key] != null)
+        .map((r) => ({ spot: `${r.floor}:${r.spot}`, value: r.values[key]!, star: starOf(r, layer, result) }));
+    const byMetric = rec.payload.metrics.map((mm) => ({ m: mm, t: testStars(rowsFor(mm.key), q.stars, statMode) }));
+    const cur = m ? rowsFor(m.key) : [];
+    const byStar = ([1, 2, 3, 4, 5, 6, 7, 8, 9] as PalaceIndex[])
+      .map((s) => ({ s, t: testStars(cur, [s], statMode) }))
+      .filter((x) => x.t.nIn > 0);
+    return { byMetric, byStar };
+  }, [rec, timed, floor, time, layer, result, q, statMode, m]);
 
   if (rows == null) return <p className="card text-[0.875rem] text-ink-mute">载入中…</p>;
 
@@ -248,6 +284,65 @@ export function QiScanPanel({ propertyId, result }: { propertyId: string; result
           })}
         </div>
       </Expandable>
+
+      {corr && (
+        <Expandable title="对照检验" badge={<span className="text-[0.75rem] text-ink-mute">{q.label}</span>}>
+          <div className="space-y-3">
+            <p className="text-[0.8125rem] leading-relaxed text-ink-mute">
+              问：{layerLabel}的「{q.label}」所在之处，读数是否和其余处不同？按上面选的时间与楼层，
+              {statMode === '测点之间'
+                ? '每个测点先取中位数、算一票，比两组测点的中位数之差。'
+                : '只用两种情形都测到过的测点，比同一测点逢星与不逢星时的平均差（测点本身的高低已扣掉）。'}
+              p 值是置换检验：把标签随机打乱两千次，差别不小于实测的比例。
+            </p>
+            <SegRow label="问哪几颗星" options={STAR_QUESTIONS.map((x) => ({ value: x.key, label: x.label }))} value={q.key} onChange={setQuestion} />
+            <div className="overflow-x-auto">
+              <table className="w-full text-[0.8125rem]">
+                <thead>
+                  <tr className="text-left text-[0.75rem] text-ink-mute">
+                    <th className="py-1 pr-2 font-normal">读数</th>
+                    <th className="py-1 pr-2 font-normal">差（逢星 − 其余）</th>
+                    <th className="py-1 pr-2 font-normal">凭</th>
+                    <th className="py-1 font-normal">巧合？</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {corr.byMetric.map(({ m: mm, t }) => (
+                    <tr key={mm.key} className={`border-t border-rice-line ${mm.key === m.key ? 'font-semibold' : ''}`}>
+                      <td className="py-1.5 pr-2">{SHORT[mm.key] ?? mm.label}</td>
+                      <td className="py-1.5 pr-2">{t.effect != null ? signed(mm, t.effect) : '—'}</td>
+                      <td className="py-1.5 pr-2 text-ink-soft">{basis(t)}</td>
+                      <td className="py-1.5">
+                        {verdict(t)}
+                        {t.p != null && <span className="block text-[0.6875rem] font-normal text-ink-mute">{formatP(t.p)}</span>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="text-[0.8125rem] font-semibold">{SHORT[m.key] ?? m.label}：九星逐一与其余相比</p>
+            <div className="space-y-1">
+              {corr.byStar.map(({ s, t }) => (
+                <div key={s} className="flex justify-between gap-2 text-[0.8125rem]">
+                  <span>{STAR_NAME[s]}</span>
+                  <span className="text-right">
+                    {t.effect != null ? signed(m, t.effect) : '—'}{' '}
+                    <span className="text-[0.75rem] text-ink-mute">
+                      · {basis(t)} · {t.p != null ? formatP(t.p) : '样本太少'}
+                    </span>
+                  </span>
+                </div>
+              ))}
+            </div>
+            <p className="text-[0.75rem] leading-relaxed text-ink-mute">
+              「不太像巧合」是 p &lt; 0.05，「很难用巧合解释」是 p &lt; 0.01。同时比很多组（六种读数、九颗星），
+              碰巧有一两组 p &lt; 0.05 并不稀奇；要在另一天、另一处房屋重测仍然成立，才值得当真。
+              差别也可能来自测点本身（近电箱、电器开着、靠窗），而不是星。
+            </p>
+          </div>
+        </Expandable>
+      )}
 
       <Expandable title="逐次读数" badge={<span className="text-[0.75rem] text-ink-mute">{shown.length}</span>}>
         <div className="space-y-2">
