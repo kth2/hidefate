@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_SCHOOL, resolveSchool } from '@hidefate/core-fengshui';
 import { EXPORT_VERSION, buildExport, parseImport } from './db';
 
-const empty = { properties: [], members: [], cures: [], scenarios: [], residences: [], predictions: [], quiets: [], divinations: [], plans: [] };
+const empty = { properties: [], members: [], cures: [], scenarios: [], residences: [], predictions: [], quiets: [], divinations: [], plans: [], qiscans: [] };
 
 describe('导出与导入（第零期审计 D5）', () => {
   it('v3 含占局盘面与门派设置，往返不失真', () => {

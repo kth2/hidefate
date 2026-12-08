@@ -3,7 +3,7 @@
 /** 房屋 —— 大九宫格 + 底部弹层看单宫详情 + 预测与化解。 */
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   PALACE_DIRECTION,
   ROOM_META,
@@ -41,8 +41,10 @@ import { VoidLineCompare } from '../../components/mobile/VoidLineCompare';
 import { db } from '../../lib/db';
 import { AppBar, Empty, Expandable, SegRow, Sheet, Skeleton } from '../../components/mobile/ui';
 import { useProperty } from '../../lib/PropertyContext';
+import { OPEN_TAB_KEY } from '../../lib/qiscan';
+import { QiScanPanel } from '../../components/QiScanPanel';
 
-type View = '九宫' | '峦头' | '吉方' | '布局' | '预测' | '化解';
+type View = '九宫' | '峦头' | '吉方' | '布局' | '预测' | '化解' | '实测';
 
 const OPP_TONE: Record<string, string> = {
   正财位: 'border-jade/40 bg-jade/10 text-jade',
@@ -100,6 +102,13 @@ export default function HousePage() {
     }
   }
   const [view, setView] = useState<View>('九宫');
+  // 刚从 QiScan 收下实测时，直接打开「实测」
+  useEffect(() => {
+    if (sessionStorage.getItem(OPEN_TAB_KEY) === '实测') {
+      sessionStorage.removeItem(OPEN_TAB_KEY);
+      setView('实测');
+    }
+  }, []);
   const [selected, setSelected] = useState<PalaceIndex | null>(null);
   const [layers, setLayers] = useState<LayerToggles>({ feixing: true, bazhai: true, qimen: false });
   const [activeFloor, setActiveFloor] = useState(1);
@@ -221,7 +230,7 @@ export default function HousePage() {
           <span className="text-ink-mute">→</span>
         </Link>
         <div className="seg-row">
-          {(['九宫', '峦头', '吉方', '布局', '预测', '化解'] as View[]).map((v) => (
+          {(['九宫', '峦头', '吉方', '布局', '预测', '化解', '实测'] as View[]).map((v) => (
             <button key={v} type="button" className={`seg ${view === v ? 'seg-on' : ''}`} onClick={() => setView(v)}>
               {v}
               {v === '峦头' && composite?.veto.triggered && <span className="ml-1 text-[0.6875rem]">⚠</span>}
@@ -746,6 +755,8 @@ export default function HousePage() {
             )}
           </div>
         )}
+
+        {view === '实测' && <QiScanPanel propertyId={property.id} result={result} />}
 
         {view === '化解' && (
           <div className="space-y-2">
