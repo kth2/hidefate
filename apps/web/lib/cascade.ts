@@ -25,7 +25,7 @@ export interface DeletionImpact {
 
 const tables = () => {
   const d = db();
-  return [d.properties, d.members, d.cures, d.scenarios, d.residences, d.predictions, d.quiets, d.posteriors, d.plans];
+  return [d.properties, d.members, d.cures, d.scenarios, d.residences, d.predictions, d.quiets, d.posteriors, d.plans, d.qiscans];
 };
 
 /** 一组人名下的个人资料（居住史、账本、平安记录、后验）。 */
@@ -71,6 +71,7 @@ export async function deleteProperty(propertyId: string): Promise<void> {
     await d.residences.where('propertyId').equals(propertyId).delete();
     await d.cures.where('propertyId').equals(propertyId).delete();
     await d.scenarios.where('propertyId').equals(propertyId).delete();
+    await d.qiscans.where('propertyId').equals(propertyId).delete();
     await d.properties.delete(propertyId);
   });
 }

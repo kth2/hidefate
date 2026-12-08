@@ -14,6 +14,7 @@ import type { AppliedCure, ResidencePeriod } from '@hidefate/core-synthesis';
 import type { BirthInput } from '@hidefate/core-bazi';
 import type { PredictionRecord, QuietRecord } from '@hidefate/core-ledger';
 import type { XiangPosterior } from '@hidefate/core-xiangyi';
+import type { QiScanPayload } from './qiscan';
 
 export interface StoredProperty extends PropertyProfile {
   readonly createdAt: string;
@@ -107,6 +108,19 @@ export interface StoredPlan {
   updatedAt: string;
 }
 
+/**
+ * QiScan 实测。一处房屋可收多份（每个 QiScan 户型一份）；同一户型再送来时整份覆盖，
+ * 因为 QiScan 每次都送出该户型的全部读数。
+ */
+export interface StoredQiScan {
+  /** `${propertyId}:${layoutId}` */
+  id: string;
+  propertyId: string;
+  layoutId: string;
+  importedAt: string;
+  payload: QiScanPayload;
+}
+
 export interface AppSettings {
   key: 'settings';
   /** AI 供应商配置（全部可留空，不影响任何离线推算）。 */
@@ -150,6 +164,7 @@ class HideFateDB extends Dexie {
   posteriors!: Table<StoredPosterior, string>;
   divinations!: Table<StoredDivinationRow, string>;
   plans!: Table<StoredPlan, string>;
+  qiscans!: Table<StoredQiScan, string>;
 
   constructor() {
     super('hidefate');
@@ -175,6 +190,10 @@ class HideFateDB extends Dexie {
     this.version(4).stores({
       plans: 'propertyId, updatedAt',
     });
+    // v5：QiScan 实测。只加表，旧表不动。
+    this.version(5).stores({
+      qiscans: 'id, propertyId, importedAt',
+    });
   }
 }
 
@@ -197,8 +216,8 @@ export function newId(prefix: string): string {
   return `${prefix}-${rand}`;
 }
 
-/** 导出文件格式版本。v3：补上占局盘面与门派设置（第零期审计 D5）；v4：户型图。 */
-export const EXPORT_VERSION = 4;
+/** 导出文件格式版本。v3：补上占局盘面与门派设置（第零期审计 D5）；v4：户型图；v5：QiScan 实测。 */
+export const EXPORT_VERSION = 5;
 
 export interface ExportShape {
   version?: number;
@@ -214,6 +233,8 @@ export interface ExportShape {
   divinations?: StoredDivinationRow[];
   /** v4 起：户型图与叠盘设定。 */
   plans?: StoredPlan[];
+  /** v5 起：QiScan 实测。 */
+  qiscans?: StoredQiScan[];
   /** v3 起：门派设置。 */
   school?: Partial<SchoolSettings>;
 }
@@ -246,7 +267,7 @@ export function parseImport(json: string): ExportShape {
 /** 导出全部资料为 JSON（用户主动触发）。 */
 export async function exportAll(): Promise<string> {
   const d = db();
-  const [properties, members, cures, scenarios, residences, predictions, quiets, divinations, plans] = await Promise.all([
+  const [properties, members, cures, scenarios, residences, predictions, quiets, divinations, plans, qiscans] = await Promise.all([
     d.properties.toArray(),
     d.members.toArray(),
     d.cures.toArray(),
@@ -256,9 +277,10 @@ export async function exportAll(): Promise<string> {
     d.quiets.toArray(),
     d.divinations.toArray(),
     d.plans.toArray(),
+    d.qiscans.toArray(),
   ]);
   const out = buildExport(
-    { properties, members, cures, scenarios, residences, predictions, quiets, divinations, plans },
+    { properties, members, cures, scenarios, residences, predictions, quiets, divinations, plans, qiscans },
     loadSchool(),
     new Date(),
   );
@@ -273,7 +295,7 @@ export async function importAll(
   const d = db();
   await d.transaction(
     'rw',
-    [d.properties, d.members, d.cures, d.scenarios, d.residences, d.predictions, d.quiets, d.divinations, d.plans],
+    [d.properties, d.members, d.cures, d.scenarios, d.residences, d.predictions, d.quiets, d.divinations, d.plans, d.qiscans],
     async () => {
       if (data.properties?.length) await d.properties.bulkPut(data.properties);
       if (data.members?.length) await d.members.bulkPut(data.members);
@@ -284,6 +306,7 @@ export async function importAll(
       if (data.quiets?.length) await d.quiets.bulkPut(data.quiets);
       if (data.divinations?.length) await d.divinations.bulkPut(data.divinations);
       if (data.plans?.length) await d.plans.bulkPut(data.plans);
+      if (data.qiscans?.length) await d.qiscans.bulkPut(data.qiscans);
     },
   );
   if (data.school) saveSchool(resolveSchool(data.school));
