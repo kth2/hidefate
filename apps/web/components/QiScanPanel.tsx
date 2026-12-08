@@ -23,6 +23,31 @@ const SHORT: Record<string, string> = {
   MOBILE: '手机信号',
 };
 
+/** 与读数对照的星层：本宅山向盘（固定），或实测当时的年、月、日、时紫白。 */
+type Layer = '山向' | '年' | '月' | '日' | '时';
+const LAYERS: { value: Layer; label: string }[] = [
+  { value: '山向', label: '本宅山向' },
+  { value: '年', label: '年星' },
+  { value: '月', label: '月星' },
+  { value: '日', label: '日星' },
+  { value: '时', label: '时星' },
+];
+
+function starOf(r: TimedReading, layer: Layer, result: SynthesisResult): PalaceIndex | null {
+  switch (layer) {
+    case '山向':
+      return r.palace >= 1 && r.palace <= 9 ? result.palaces[r.palace as PalaceIndex].stars.xiang : null;
+    case '年':
+      return r.yearStar;
+    case '月':
+      return r.monthStar;
+    case '日':
+      return r.dayStar;
+    case '时':
+      return r.hourStar;
+  }
+}
+
 function fmtTime(ms: number): string {
   const d = new Date(ms);
   const p = (n: number) => String(n).padStart(2, '0');
@@ -35,6 +60,7 @@ export function QiScanPanel({ propertyId, result }: { propertyId: string; result
   const [metric, setMetric] = useState<string>('MAG');
   const [time, setTime] = useState<string>('all');
   const [floor, setFloor] = useState<number>(0);
+  const [layer, setLayer] = useState<Layer>('时');
   const [token, setToken] = useState(0);
 
   useEffect(() => {
@@ -80,14 +106,29 @@ export function QiScanPanel({ propertyId, result }: { propertyId: string; result
     return out;
   }, [shown, m]);
 
-  const byHourStar = useMemo(() => {
+  const byStar = useMemo(() => {
     const out = new Map<number, number[]>();
     for (const r of shown) {
-      if (r.hourStar == null) continue;
-      out.set(r.hourStar, [...(out.get(r.hourStar) ?? []), r.values[m!.key]!]);
+      const st = starOf(r, layer, result);
+      if (st == null) continue;
+      out.set(st, [...(out.get(st) ?? []), r.values[m!.key]!]);
     }
     return out;
-  }, [shown, m]);
+  }, [shown, m, layer, result]);
+
+  /** 每宫在所选星层下出现过的星（时、日星随读数时间而变，故可能不止一颗）。 */
+  const starsInPalace = useMemo(() => {
+    const out = new Map<number, PalaceIndex[]>();
+    if (layer === '山向') return out;
+    for (const r of shown) {
+      const st = starOf(r, layer, result);
+      if (st == null) continue;
+      const cur = out.get(r.palace) ?? [];
+      if (!cur.includes(st)) out.set(r.palace, [...cur, st]);
+    }
+    return out;
+  }, [shown, layer, result]);
+  const layerLabel = LAYERS.find((x) => x.value === layer)!.label;
 
   if (rows == null) return <p className="card text-[0.875rem] text-ink-mute">载入中…</p>;
 
@@ -147,7 +188,9 @@ export function QiScanPanel({ propertyId, result }: { propertyId: string; result
         />
       )}
 
-      {/* 九宫：中位数 + 本宅飞星（山·运·向） */}
+      <SegRow label="对照星盘" options={LAYERS} value={layer} onChange={setLayer} />
+
+      {/* 九宫：中位数 + 所选星层 */}
       <div className="grid grid-cols-3 gap-1.5">
         {GRID_LAYOUT.map((pal) => {
           const v = byPalace.get(pal);
@@ -164,25 +207,35 @@ export function QiScanPanel({ propertyId, result }: { propertyId: string; result
               <p className="mt-0.5 font-serif text-[1rem] font-semibold leading-tight">{md != null ? formatValue(m, md) : '—'}</p>
               <p className="text-[0.625rem] text-ink-mute">{v ? `${v.length} 次` : '未测'}</p>
               <p className="mt-0.5 text-[0.6875rem] text-ink-soft">
-                {st.shan}·{st.yun}·{st.xiang}
+                {layer === '山向'
+                  ? `${st.shan}·${st.yun}·${st.xiang}`
+                  : (starsInPalace.get(pal) ?? []).map((x) => STAR_NAME[x]).join('、') || '—'}
               </p>
             </div>
           );
         })}
       </div>
       <p className="px-1 text-[0.75rem] leading-relaxed text-ink-mute">
-        格中为该宫各次读数的中位数，颜色越深数值越高；下排小字为本宅飞星 山·运·向。
+        格中为该宫各次读数的中位数，颜色越深数值越高。下排小字：
+        {layer === '山向'
+          ? '本宅飞星 山·运·向（随坐向固定，不随时间变）。'
+          : `各次实测当时飞到该宫的${layerLabel}；读数跨了不同${layer === '年' ? '年份' : layer === '月' ? '月份' : layer === '日' ? '日子' : '时辰'}时会列出多颗。`}
         {house != null && ` 全宅中位数 ${formatValue(m, house)}。`}
       </p>
 
-      <Expandable title="按时星看" badge={<span className="text-[0.75rem] text-ink-mute">{byHourStar.size} 星</span>}>
+      <Expandable
+        title={layer === '山向' ? '按向星看' : `按${layerLabel}看`}
+        badge={<span className="text-[0.75rem] text-ink-mute">{byStar.size} 星</span>}
+      >
         <p className="mb-2 text-[0.8125rem] leading-relaxed text-ink-mute">
-          每次读数按「实测当时，时盘飞到该宫的是哪颗星」归类（时辰依据同上）。同一颗时星底下的读数来自不同测点，
-          测点本身的差别也混在里面，只宜看大势。
+          {layer === '山向'
+            ? '每次读数按其所在宫的向星归类（本宅盘，固定）。'
+            : `每次读数按「实测当时，${layerLabel}飞到该宫的是哪颗星」归类（时辰依据同上）。`}
+          同一颗星底下的读数来自不同测点，测点本身的差别也混在里面，只宜看大势。
         </p>
         <div className="space-y-1">
           {([1, 2, 3, 4, 5, 6, 7, 8, 9] as PalaceIndex[]).map((s) => {
-            const v = byHourStar.get(s);
+            const v = byStar.get(s);
             if (!v) return null;
             return (
               <div key={s} className="flex justify-between text-[0.875rem]">
@@ -212,8 +265,10 @@ export function QiScanPanel({ propertyId, result }: { propertyId: string; result
                   {r.palace >= 1 && r.palace <= 9 ? PALACE_DIRECTION[r.palace as PalaceIndex] : '未归宫'}
                   {r.zone ? ` · ${r.zone}` : ''}
                   {floors.length > 1 ? ` · ${floors.find((f) => f.level === r.floor)?.label.split(' ·')[0] ?? r.floor}` : ''}
-                  {r.hourStar ? ` · 时星${STAR_NAME[r.hourStar]}` : ''}
-                  {r.dayStar ? ` · 日星${STAR_NAME[r.dayStar]}` : ''}
+                  {r.yearStar ? ` · 年${STAR_NAME[r.yearStar]}` : ''}
+                  {r.monthStar ? ` · 月${STAR_NAME[r.monthStar]}` : ''}
+                  {r.dayStar ? ` · 日${STAR_NAME[r.dayStar]}` : ''}
+                  {r.hourStar ? ` · 时${STAR_NAME[r.hourStar]}` : ''}
                   {r.on.length ? ` · 开着：${r.on.join('、')}` : ''}
                 </p>
               </div>
